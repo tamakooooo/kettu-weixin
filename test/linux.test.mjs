@@ -4,13 +4,18 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import {
+  existsSync,
   mkdtempSync,
   rmSync,
   readFileSync,
   readdirSync,
   statSync,
 } from "node:fs";
-import { chromiumOptions, linuxStorage } from "../bridge/platform.mjs";
+import {
+  chromiumOptions,
+  linuxAutoKeyPath,
+  linuxStorage,
+} from "../bridge/platform.mjs";
 import { compose } from "../bridge/compose.mjs";
 import { bridge } from "../bridge/server.mjs";
 import { once } from "node:events";
@@ -68,6 +73,56 @@ test("Linux 无桌面存储：终端解锁后可用 systemd 凭据恢复，同�
   );
   assert.equal((await response.json()).id, "wx");
 });
+test("Linux 自动模式生成独立本机凭据，不覆盖已有口令账号", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "wx-auto-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = {
+    XDG_STATE_HOME: join(home, "state"),
+    XDG_CONFIG_HOME: join(home, "config"),
+    WEIXIN_AUTO_UNLOCK: "1",
+  };
+  const storage = linuxStorage("default", env);
+  assert.equal(storage.account, undefined);
+  const account = { id: "wx", key: "auto-bridge-key", token: "private-token" };
+  storage.save(account);
+  const keyPath = linuxAutoKeyPath("default", env);
+  assert.equal(statSync(keyPath).mode & 0o077, 0);
+  const autoKey = readFileSync(keyPath, "utf8").trim();
+  assert.ok(autoKey.length >= 32);
+  const dir = join(env.XDG_STATE_HOME, "kettu-weixin", "default");
+  for (const name of readdirSync(dir)) {
+    const bytes = readFileSync(join(dir, name));
+    assert(!bytes.includes(autoKey));
+    assert(!bytes.includes("private-token"));
+  }
+  assert.deepEqual(linuxStorage("default", env).account, account);
+  assert.equal(linuxStorage("port-8788", env).account, undefined);
+  assert.notEqual(
+    readFileSync(linuxAutoKeyPath("port-8788", env), "utf8").trim(),
+    autoKey,
+  );
+  // A vault whose local key disappeared is not silently re-keyed.
+  rmSync(keyPath);
+  assert.throws(() => linuxStorage("default", env), /口令保护/);
+  assert.equal(existsSync(keyPath), false);
+
+  // A vault created with the manual passphrase is left alone too.
+  const other = mkdtempSync(join(tmpdir(), "wx-manual-"));
+  t.after(() => rmSync(other, { recursive: true, force: true }));
+  const manual = linuxStorage(
+    "default",
+    { XDG_STATE_HOME: join(other, "state"), WEIXIN_UNLOCK_FD: "3" },
+    () => randomBytes(32).toString("hex"),
+  );
+  manual.save({ ...account, key: "manual-key" });
+  const autoEnv = {
+    XDG_STATE_HOME: join(other, "state"),
+    XDG_CONFIG_HOME: join(other, "config"),
+    WEIXIN_AUTO_UNLOCK: "1",
+  };
+  assert.throws(() => linuxStorage("default", autoEnv), /口令保护/);
+  assert.equal(existsSync(linuxAutoKeyPath("default", autoEnv)), false);
+});
 test("Linux 无解锁来源或弱口令拒绝启动", () => {
   assert.throws(() => linuxStorage("default", {}));
   assert.throws(() =>
@@ -84,6 +139,11 @@ test("Chrome 路径按主机选择，保留浏览器沙箱", () => {
     (path) => path === "/usr/bin/chromium",
   );
   assert.equal(options.executablePath, "/usr/bin/chromium");
+  assert.equal(
+    chromiumOptions("linux", {}, (path) => path === "/snap/bin/chromium")
+      .executablePath,
+    "/snap/bin/chromium",
+  );
   assert.equal(options.headless, true);
   assert.equal(options.chromiumSandbox, true);
   assert.equal(chromiumOptions("darwin", {}).channel, "chrome");

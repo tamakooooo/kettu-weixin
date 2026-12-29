@@ -170,6 +170,85 @@ test("插件清单使用统一品牌，不再向侧边栏添加重复入口", ()
   const view = ext.views.find((v) => v.id === "manage");
   assert.equal(view.page, true);
   assert.equal(view.title["zh-CN"], "微信增强");
+  assert.ok(ext.permissions.includes("process.run"));
+  assert.equal(
+    ext.settings.find((item) => item.key === "bridgeKey").title["zh-CN"],
+    "高级 · 桥接密钥",
+  );
+});
+test("渠道地址默认本机，密钥留空只复用同端口的插件设置", async () => {
+  const calls = [];
+  const p = loadPlugin(process.cwd(), {
+    settings: { bridgeUrl: "http://127.0.0.1:8787" },
+    secrets: { bridgeKey: "shared-secret" },
+    credentials: {
+      same: { url: "http://127.0.0.1:8787/" },
+      implicit: {},
+      other: { url: "http://127.0.0.1:8788" },
+      own: { url: "http://127.0.0.1:8788", key: "other-secret" },
+    },
+    fetch: (req) => {
+      calls.push(req);
+      return {
+        status: 200,
+        body: JSON.stringify({ id: "wx", label: "微信 wx" }),
+      };
+    },
+  });
+  const test = (id) =>
+    p.hook("botChannel.test", { channel: "weixin-plus", connection: { id } });
+  const header = (req) => req.headers.Authorization || req.headers.authorization;
+  assert.equal((await test("same")).ok, true);
+  assert.equal(calls.at(-1).url, "http://127.0.0.1:8787/identity");
+  assert.equal(header(calls.at(-1)), "Bearer shared-secret");
+  assert.equal((await test("implicit")).ok, true);
+  assert.equal(calls.at(-1).url, "http://127.0.0.1:8787/identity");
+  assert.equal(header(calls.at(-1)), "Bearer shared-secret");
+  assert.equal((await test("other")).ok, false);
+  assert.equal(calls.length, 2);
+  assert.equal((await test("own")).ok, true);
+  assert.equal(calls.at(-1).url, "http://127.0.0.1:8788/identity");
+  assert.equal(header(calls.at(-1)), "Bearer other-secret");
+});
+test("插件页可选择消息格式并提交到桥接", async () => {
+  const calls = [];
+  const p = loadPlugin(process.cwd(), {
+    settings: { bridgeUrl: url },
+    secrets: { bridgeKey: "private-test" },
+    fetch: (req) => {
+      calls.push(req);
+      return {
+        status: 200,
+        body: JSON.stringify({
+          phase: "idle",
+          online: true,
+          account: "wx",
+          prefs: { mode: "compat", groups: [], hosts: [] },
+        }),
+      };
+    },
+  });
+  const req = { view: "manage", params: {}, locale: "zh-CN" };
+  const page = await p.hook("view.data", req);
+  const form = page.blocks.find((b) => b.type === "form" && b.id === "options");
+  const mode = form.fields.find((f) => f.key === "mode");
+  assert.deepEqual(
+    mode.options.map((o) => o.value),
+    ["compat", "markdown", "raw"],
+  );
+  await p.hook("view.action", {
+    ...req,
+    action: "save",
+    values: { mode: "markdown", render: true },
+  });
+  const saved = calls
+    .filter((c) => c.url === url + "/manage")
+    .at(-1);
+  const body =
+    typeof saved.body === "string" ? JSON.parse(saved.body) : saved.body;
+  assert.equal(body.action, "save");
+  assert.equal(body.mode, "markdown");
+  assert.equal(body.plain, false);
 });
 test("插件页有运行中的连接时直接显示状态，无需先点切换", async () => {
   const calls = [];
@@ -217,4 +296,188 @@ test("插件页有运行中的连接时直接显示状态，无需先点切换",
   } finally {
     await p.hook("botChannel.stop", { connection: "c1" });
   }
+});
+test("打开插件页自动启动桥接并直接显示二维码", async () => {
+  const origin = "http://127.0.0.1:8787";
+  let phase = "idle";
+  let logins = 0;
+  let started = false;
+  const prefs = { mode: "compat", groups: [], hosts: [] };
+  const p = loadPlugin(process.cwd(), {
+    fetch: () => {
+      throw Error("自动模式不应直接访问网络");
+    },
+    processRun: (o) => {
+      const args = o.args || [];
+      const at = args.indexOf("agent");
+      const command = args[at + 1];
+      if (command === "info")
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify(
+            started
+              ? { ok: true, url: origin, key: "auto-secret" }
+              : { ok: false, reason: "missing" },
+          ),
+        };
+      if (command === "post") {
+        const data = JSON.parse(o.input || "{}");
+        if (data.action === "login") {
+          logins++;
+          phase = "scan";
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              phase,
+              image: "data:image/png;base64,AA==",
+              online: false,
+              prefs,
+            }),
+          };
+        }
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            phase,
+            image: phase === "scan" ? "data:image/png;base64,AA==" : "",
+            online: false,
+            expired: false,
+            prefs,
+          }),
+        };
+      }
+      throw Error("unexpected helper command: " + command);
+    },
+    processStart: async (program) => {
+      started = true;
+      // Emit before process.start resolves, as a fast local server can.
+      await program.output(
+        "KETTU_WEIXIN_READY " +
+          JSON.stringify({ url: origin, key: "auto-secret" }) +
+          "\n",
+      );
+    },
+  });
+  const page = await p.hook("view.data", {
+    view: "manage",
+    params: {},
+    locale: "zh-CN",
+  });
+  assert.equal(logins, 1);
+  assert.equal(p.programs.length, 1);
+  const launch = p.programs[0].options;
+  assert.equal(launch.command, "/bin/sh");
+  assert.equal(launch.env?.WEIXIN_AUTO_UNLOCK, "1");
+  assert.equal(launch.env?.WEIXIN_PORT, "8787");
+  assert.ok(!JSON.stringify(p.commands).includes("auto-secret"));
+  const notice = page.blocks.find((b) => b.type === "notice");
+  assert.match(notice.title, /扫码/);
+  assert.match(notice.text, /自动配置/);
+  const image = page.blocks.find((b) => b.type === "image");
+  assert.equal(image.src, "data:image/png;base64,AA==");
+  assert.equal(page.refreshSeconds, 5);
+  const again = await p.hook("view.data", {
+    view: "manage",
+    params: {},
+    locale: "zh-CN",
+  });
+  assert.equal(logins, 1);
+  assert.equal(p.programs.length, 1);
+  assert.ok(again.blocks.some((b) => b.type === "image"));
+});
+
+test("已有本机桥接时直接复用，不重复启动", async () => {
+  const origin = "http://127.0.0.1:8787";
+  const p = loadPlugin(process.cwd(), {
+    fetch: () => {
+      throw Error("自动模式不应直接访问网络");
+    },
+    processRun: (o) => {
+      const args = o.args || [];
+      const at = args.indexOf("agent");
+      const command = args[at + 1];
+      if (command === "info")
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ ok: true, url: origin, key: "auto-secret" }),
+        };
+      const data = JSON.parse(o.input || "{}");
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          phase: data.action === "login" ? "scan" : "idle",
+          account: undefined,
+          image: "data:image/png;base64,AA==",
+          prefs: { mode: "compat", groups: [], hosts: [] },
+        }),
+      };
+    },
+  });
+  const page = await p.hook("view.data", {
+    view: "manage",
+    params: {},
+    locale: "zh-CN",
+  });
+  assert.equal(p.programs.length, 0);
+  assert.ok(page.blocks.some((b) => b.type === "image"));
+  assert.ok(!JSON.stringify(p.commands).includes("auto-secret"));
+});
+
+test("自动启动失败时给出一句说明和刷新按钮", async () => {
+  const p = loadPlugin(process.cwd(), {
+    fetch: () => {
+      throw Error("不应请求");
+    },
+    processRun: (o) => {
+      const args = o.args || [];
+      const at = args.indexOf("agent");
+      if (args[at + 1] === "info")
+        return { exitCode: 0, stdout: JSON.stringify({ ok: false, reason: "missing" }) };
+      throw Error("unexpected");
+    },
+    processStart: async (program) => {
+      await program.exit(1);
+    },
+  });
+  const page = await p.hook("view.data", {
+    view: "manage",
+    params: {},
+    locale: "zh-CN",
+  });
+  const notice = page.blocks.find((b) => b.type === "notice");
+  assert.match(notice.title, /无法连接/);
+  assert.ok(notice.actions.some((a) => a.id === "refresh"));
+});
+
+test("扫码完成后只提示在 Bot 添加默认渠道，不再要求填写密钥", async () => {
+  const origin = "http://127.0.0.1:8787";
+  const p = loadPlugin(process.cwd(), {
+    settings: { bridgeUrl: origin },
+    secrets: { bridgeKey: "private-test" },
+    fetch: (req) => {
+      if (req.url.endsWith("/manage"))
+        return {
+          status: 200,
+          body: JSON.stringify({
+            phase: "idle",
+            online: false,
+            account: "wx",
+            prefs: { mode: "compat", groups: [], hosts: [] },
+          }),
+        };
+      throw Error("unexpected " + req.url);
+    },
+  });
+  const page = await p.hook("view.data", {
+    view: "manage",
+    params: {},
+    locale: "zh-CN",
+  });
+  const next = page.blocks.find(
+    (b) => b.type === "notice" && b.title.includes("Bot"),
+  );
+  assert.ok(next);
+  assert.match(next.text, /渠道/);
+  assert.match(next.text, /留空/);
+  assert.match(next.text, /\/pair/);
 });

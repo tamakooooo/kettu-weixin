@@ -1,6 +1,6 @@
 {
   "name": "kettu-weixin",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Weixin Plus: a Kettu Bot channel plugin with a local macOS/Linux bridge",
   "type": "module",

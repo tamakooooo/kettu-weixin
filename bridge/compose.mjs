@@ -4,7 +4,7 @@ import { lookup } from "node:dns/promises";
 import ip from "ipaddr.js";
 import { fileURLToPath } from "node:url";
 import { read, imageType } from "./weixin.mjs";
-import { chunks, format } from "./format.mjs";
+import { chunks, format, markdownBlocks, markdownChunks } from "./format.mjs";
 
 export async function remote(src, hosts) {
   const url = new URL(src);
@@ -40,22 +40,40 @@ export async function remote(src, hosts) {
   if (!ext) throw Error("未识别图片");
   return { bytes, name: "image." + ext, kind: "image" };
 }
-export async function render(type, source) {
+async function launch(){
+  const {chromium}=await import("playwright-core")
+  return chromium.launch(chromiumOptions())
+}
+
+// Share the process for one reply only. Each block still has an isolated page.
+export function renderer(start=launch){
+ let browser
+ return {
+  render(type,source){return renderBlock(type,source,()=>browser??=start())},
+  async close(){if(browser)await browser.then(b=>b.close()).catch(()=>{})}
+ }
+}
+
+export async function render(type,source){
+ const session=renderer()
+ try{return await session.render(type,source)}finally{await session.close()}
+}
+
+async function renderBlock(type, source, open) {
   if (
     source.length > 5000 ||
     (type === "mermaid" && /%%\{|^\s*---|^\s*click\s/im.test(source))
   )
     throw Error("不支持的图形");
-  const { chromium } = await import("playwright-core");
-  const browser = await chromium.launch(chromiumOptions());
-  const timer = setTimeout(() => browser.close().catch(() => {}), 9000);
-  try {
-    const page = await browser.newPage({
+  const browser=await open();
+  const page = await browser.newPage({
       offline: true,
       javaScriptEnabled: true,
       viewport: { width: 960, height: 700 },
       deviceScaleFactor: 1.5,
     });
+  const timer=setTimeout(()=>page.close().catch(()=>{}),9000)
+  try{
     await page.route("**/*", (route) => route.abort());
     await page.setContent(
       "<!doctype html><style>body{margin:0;background:white;font:21px/1.6 system-ui;color:#19332c}main{padding:32px;width:896px;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bad8cb;padding:12px;text-align:left}th{background:#def5eb}</style><main></main>",
@@ -138,102 +156,72 @@ export async function render(type, source) {
     };
   } finally {
     clearTimeout(timer);
-    await browser.close();
+    await page.close().catch(()=>{});
   }
 }
 
-export async function compose(t, prefs) {
-  const body = t.body || "",
-    title = t.title || "";
-  const out = [];
-  function text(value) {
-    for (const s of chunks(value)) out.push({ text: s });
-  }
-  if (prefs.reports && Buffer.byteLength(body) > 9000) {
-    text(
-      "【" +
-        (title || "长消息") +
-        "】\n" +
-        Array.from(format(body)).slice(0, 260).join("") +
-        "…\n完整内容见附件。",
-    );
-    return [
-      ...out,
-      { name: "报告.md", bytes: Buffer.from(body), kind: "file" },
-    ];
-  }
-  if (title) text("【" + title + "】");
-  if (prefs.plain) {
-    text(body);
-    return out;
-  }
-  const lines = body.split(/\r?\n/);
-  let buf = [],
-    count = 0;
-  function flush() {
-    text(format(buf.join("\n")));
-    buf = [];
-  }
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i],
-      fence = line.match(/^\s*(\x60{3,}|~{3,}|\$\$)\s*(\w*)\s*$/);
-    let type = "",
-      source = "",
-      block = [line];
-    if (fence) {
-      while (i + 1 < lines.length) {
-        block.push(lines[++i]);
-        if (lines[i].trim() === fence[1]) break;
-      }
-      if (block.at(-1).trim() === fence[1] && block.length > 1) {
-        type =
-          fence[1] === "$$" ? "math" : fence[2] === "mermaid" ? "mermaid" : "";
-        source = block.slice(1, -1).join("\n");
-      }
-    } else if (/^\$\$.+\$\$$/.test(line)) {
-      type = "math";
-      source = line.slice(2, -2);
-    } else if (
-      line.includes("|") &&
-      lines[i + 1]?.includes("|") &&
-      /^[\s|:-]+$/.test(lines[i + 1])
-    ) {
-      while (lines[i + 1]?.includes("|")) block.push(lines[++i]);
-      type = "table";
-      source = block.join("\n");
-    } else if (prefs.hosts?.length && !line.includes("\x60")) {
-      let pos = 0;
-      for (const match of line.matchAll(
-        /!\[[^\]]*\]\((https:\/\/[^\s)]+)\)/g,
-      )) {
-        if (count >= 4) break;
-        count++;
-        let img;
-        try {
-          img = await remote(match[1], prefs.hosts);
-        } catch {
-          continue;
-        }
-        buf.push(line.slice(pos, match.index));
-        flush();
-        out.push(img);
-        pos = match.index + match[0].length;
-      }
-      block = [line.slice(pos)];
-    }
-    if (type && prefs.render && count++ < 3) {
-      let img;
-      try {
-        img = await render(type, source);
-      } catch {}
-      if (img) {
-        flush();
-        out.push(img);
-        continue;
-      }
-    }
-    buf.push(...block);
-  }
-  flush();
-  return out;
+export function messageMode(prefs){
+  return ["compat","markdown","raw"].includes(prefs.mode)?prefs.mode:prefs.plain?"raw":"compat"
+}
+export async function compose(t,prefs,{downloadImage=remote,session=renderer()}={}){
+ const body=t.body||"",title=t.title||"",out=[]
+ const mode=messageMode(prefs)
+ const native=mode==="markdown"&&!t.group
+ function text(value,split=chunks){
+   for(const part of split(value))out.push({text:part})
+ }
+ try{
+ if(mode==="raw"){
+   text(title)
+   text(body)
+   return out
+ }
+ if(prefs.reports&&Buffer.byteLength(body)>9000){
+   text((native?"# "+(title||"长消息"):"【"+(title||"长消息")+"】")+"\n"+Array.from(format(body)).slice(0,260).join("")+"…\n完整内容见附件。")
+   return [...out,{name:"报告.md",bytes:Buffer.from(body),kind:"file"}]
+ }
+ let buf=[],images=0,renders=0
+ if(title){
+   if(native)buf.push("# "+title,"")
+   else text("【"+title+"】")
+ }
+ function flush(){
+   const value=buf.join("\n")
+   if(native){if(value.trim())text(value,markdownChunks)}
+   else text(format(value))
+   buf=[]
+ }
+ for(const {type,lines,closed} of markdownBlocks(body)){
+     if(type==="prose"&&prefs.hosts?.length){
+       for(const line of lines){
+         let pos=0
+         if(!line.includes("\x60")&&!/^(?: {4}|\t)/.test(line)){
+           for(const match of line.matchAll(/!\[[^\]]*\]\((https:\/\/[^\s)]+)\)/g)){
+             if(images>=4)break
+             images++
+             let img
+             try{img=await downloadImage(match[1],prefs.hosts)}catch{continue}
+             buf.push(line.slice(pos,match.index))
+             flush()
+             out.push(img)
+             pos=match.index+match[0].length
+           }
+         }
+         buf.push(line.slice(pos))
+       }
+       continue
+     }
+     const visual=(type==="table"&&!native)||(closed&&["mermaid","math"].includes(type))
+     if(visual&&prefs.render&&renders<3){
+       renders++
+       const source=type==="table"?lines.join("\n"):lines.length===1?lines[0].trim().slice(2,-2):lines.slice(1,-1).join("\n")
+       let img
+       try{img=await session.render(type,source)}catch{}
+       if(img){flush();out.push(img);continue}
+     }
+     for(const line of lines)buf.push(line)
+   }
+   flush()
+   return out
+ }finally{await session.close()}
 }

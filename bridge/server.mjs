@@ -12,7 +12,7 @@ import {
   typing,
 } from "./weixin.mjs";
 import { journal, retry, recent, hash } from "./state.mjs";
-import { compose } from "./compose.mjs";
+import { compose, messageMode } from "./compose.mjs";
 
 // Only combine adjacent single-sender photo captions inside one acknowledged batch.
 export function combine(rows) {
@@ -58,6 +58,7 @@ export function bridge(a, save, store = { data: {}, flush() {} }, manage) {
       hosts: [],
       reports: true,
     });
+  prefs.mode=messageMode(prefs)
   const rooms = new Set(store.data.rooms);
   let pending,
     busy = false,
@@ -189,6 +190,9 @@ export function bridge(a, save, store = { data: {}, flush() {} }, manage) {
       );
       if (path === "/manage") {
         if (t.action === "save") {
+          if(t.mode!==undefined&&!["compat","markdown","raw"].includes(t.mode))return fail(400)
+          if(t.mode!==undefined||typeof t.plain==="boolean")prefs.mode=messageMode(t)
+          prefs.plain=prefs.mode==="raw"
           const cleanList = (x) =>
             String(x || "")
               .split(/[\s,，]+/)
@@ -199,12 +203,11 @@ export function bridge(a, save, store = { data: {}, flush() {} }, manage) {
             "typing",
             "reports",
             "render",
-            "plain",
             "combine",
           ])
-            prefs[k] = !!t[k];
-          prefs.groups = cleanList(t.groups);
-          prefs.hosts = cleanList(t.hosts)
+            if(typeof t[k]==="boolean")prefs[k] = t[k];
+          if(typeof t.groups==="string")prefs.groups = cleanList(t.groups);
+          if(typeof t.hosts==="string")prefs.hosts = cleanList(t.hosts)
             .map((x) => x.toLowerCase())
             .filter((x) => /^[a-z0-9.-]+$/i.test(x));
           store.flush();

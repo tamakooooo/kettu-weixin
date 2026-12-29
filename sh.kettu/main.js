@@ -1,18 +1,219 @@
 /// <reference types="@kettuai/plugin-api" />
 const local = /^http:\/\/127\.0\.0\.1:87(?:8[7-9]|9[0-9])\/?$/,
   channel = "weixin-plus";
+const defaultUrl="http://127.0.0.1:8787"
+/** @param {string|undefined} value */
+function address(value){return (value||"").trim().replace(/\/$/,"")}
+/** @param {number} status */
+function httpError(status){
+  return Error(status===401?"微信授权失效，请重新扫码":status===429?"微信限流，请稍后重试":status===409?"微信会话不可用，请先发消息":"微信桥接请求失败 "+status)
+}
+// Finds the installed bridge beside this plugin's data folder and a usable Node.js.
+// No user input is placed in this command.
+const launcher = [
+  'd=$(dirname "$PWD"); f=""',
+  'for x in "$PWD"/v-*/bridge/server.mjs "$d"/v-*/bridge/server.mjs "$PWD"/bridge/server.mjs "$d"/bridge/server.mjs; do [ -z "$f" ] && [ -f "$x" ] && f=$x; done',
+  'n=""',
+  'for c in "$HOME/.local/share/kettu/versions"/*/node/bin/node /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.local/bin/node" /usr/bin/node "$(command -v node 2>/dev/null)"; do',
+  ' [ -x "$c" ] || continue',
+  ' v=$("$c" -p "process.versions.node.split(\'.\')[0]" 2>/dev/null || echo 0)',
+  ' [ "${v:-0}" -ge 24 ] && { n=$c; break; }',
+  'done',
+  '[ -n "$f" ] || { echo "KETTU_WEIXIN_ERROR package"; exit 64; }',
+  '[ -n "$n" ] || { echo "KETTU_WEIXIN_ERROR node"; exit 65; }',
+  'if [ "$1" = "serve" ]; then shift; exec "$n" "$f" --setup --plugin "$@"; else shift; exec "$n" "$(dirname "$f")/agent.mjs" "$@"; fi',
+].join("\n");
+const autoEnv={WEIXIN_AUTO_UNLOCK:"1",WEIXIN_PORT:"8787"};
+const auto={url:defaultUrl,key:"",ready:false,proxy:false,processId:""};
+/** @type {Promise<{url:string,key:string}>|null} */
+let autoPending=null;
+const autoRuntime={procId:"",early:new Map(),exits:new Map()};
+/** @type {{id:string,buf:string,done:boolean,finish:(e?:Error|null,info?:{url:string,key:string})=>void}|null} */
+let bridgeWaiting=null;
+const autoLogin=new Set();
+
+/** @param {string} buf */
+function readyInfo(buf){
+  const m=buf.match(/KETTU_WEIXIN_READY (\{[^\r\n]*\})/);
+  if(!m)return null;
+  try{
+    const x=JSON.parse(m[1]);
+    return typeof x?.url==="string"&&typeof x?.key==="string"&&x.key?{url:x.url,key:x.key}:null;
+  }catch{return null}
+}
+kettu.on("process.output",({id,text})=>{
+  if(autoRuntime.procId&&id===autoRuntime.procId){
+    if(bridgeWaiting&&bridgeWaiting.id===id&&!bridgeWaiting.done){
+      bridgeWaiting.buf+=text;
+      const info=readyInfo(bridgeWaiting.buf);
+      if(info)bridgeWaiting.finish(null,info);
+    }
+    return;
+  }
+  if(!autoRuntime.procId){
+    autoRuntime.early.set(id,(autoRuntime.early.get(id)||"")+text);
+    while(autoRuntime.early.size>8)autoRuntime.early.delete(autoRuntime.early.keys().next().value);
+  }
+});
+kettu.on("process.exit",({id})=>{
+  if(id!==autoRuntime.procId){
+    if(!autoRuntime.procId&&!autoRuntime.exits.has(id)){
+      autoRuntime.exits.set(id,true);
+      while(autoRuntime.exits.size>8)autoRuntime.exits.delete(autoRuntime.exits.keys().next().value);
+    }
+    return;
+  }
+  if(bridgeWaiting&&bridgeWaiting.id===id&&!bridgeWaiting.done)
+    bridgeWaiting.finish(Error("auto-exit"));
+  if(auto.processId===id){auto.ready=false;auto.processId="";auto.key=""}
+  autoRuntime.procId="";
+});
+
+/** @param {string[]} args @param {string|undefined} input @param {number} timeoutMs */
+async function autoHelper(args,input,timeoutMs=20000){
+  const r=await kettu.call("process.run",{
+    command:"/bin/sh",
+    args:["-c",launcher,"sh","agent",...args],
+    ...(input===undefined?{}:{input}),
+    timeoutMs,
+    env:autoEnv,
+  });
+  if(r.exitCode!==0)throw Error("auto-helper");
+  const lines=r.stdout.trim().split(/[\r\n]+/).filter(Boolean);
+  const line=lines[lines.length-1]||"";
+  if(!line)throw Error("auto-helper");
+  return JSON.parse(line);
+}
+
+/** Start a bridge owned by this plugin process; it ends with the plugin. */
+async function startAutoBridge(){
+  const started=await kettu.call("process.start",{
+    command:"/bin/sh",
+    args:["-c",launcher,"sh","serve"],
+    env:autoEnv,
+  });
+  autoRuntime.procId=started.id;
+  const early=autoRuntime.early.get(started.id)||"";
+  autoRuntime.early.delete(started.id);
+  const died=autoRuntime.exits.get(started.id);
+  autoRuntime.exits.delete(started.id);
+  if(died){autoRuntime.procId="";throw Error("auto-exit")}
+  return await new Promise((resolve,reject)=>{
+    const w={
+      id:started.id,buf:early,done:false,
+      /** @param {Error|null} [e] @param {{url:string,key:string}} [info] */
+      finish(e,info){
+        if(w.done)return;
+        w.done=true;
+        clearTimeout(timer);
+        if(bridgeWaiting===w)bridgeWaiting=null;
+        if(e){
+          if(autoRuntime.procId===started.id)autoRuntime.procId="";
+          void kettu.call("process.kill",{id:started.id}).catch(()=>{});
+          reject(e);
+        }else resolve(/** @type {{url:string,key:string}} */ (info));
+      },
+    };
+    bridgeWaiting=w;
+    const timer=setTimeout(()=>w.finish(Error("auto-timeout")),12000);
+    const info=readyInfo(early);
+    if(info)w.finish(null,info);
+  });
+}
+
+/** @param {string} path @param {object} data */
+async function autoPost(path,data){
+  const result=await autoHelper(["post",path],JSON.stringify(data),path==="/poll"?56000:20000);
+  if(result&&result.__offline){auto.ready=false;auto.key="";throw Error("auto-offline")}
+  if(result&&result.__error)throw Error("auto-"+result.__error);
+  if(result&&typeof result.__status==="number")throw httpError(result.__status);
+  return result;
+}
+
+async function ensureAuto(){
+  if(auto.ready&&auto.key)return {url:auto.url,key:auto.key};
+  if(autoPending)return autoPending;
+  autoPending=(async()=>{
+    try{
+      let info=null;
+      try{info=await autoHelper(["info"],undefined,12000)}catch{}
+      if(info?.reason==="locked")throw Error("auto-locked");
+      if(info?.ok&&typeof info.key==="string"&&info.key){
+        auto.url=typeof info.url==="string"?info.url:defaultUrl;
+        auto.key=info.key;
+        try{
+          await autoPost("/manage",{action:"status"});
+          auto.ready=true;
+          return {url:auto.url,key:auto.key};
+        }catch(e){
+          if(e instanceof Error&&e.message.startsWith("微信"))throw e;
+        }
+      }
+      const started=await startAutoBridge();
+      auto.url=started.url;
+      auto.key=started.key;
+      auto.processId=autoRuntime.procId;
+      auto.ready=true;
+      return {url:auto.url,key:auto.key};
+    }finally{autoPending=null}
+  })();
+  return autoPending;
+}
+
+/** @param {{url:string,key:string}} a */
+function autoClient(a){
+  const direct=connect(a,true);
+  return {
+    url:direct.url,shared:true,auto:true,headers:direct.headers,
+    /** @param {string} path @param {object} data */
+    async post(path,data={}){
+      if(auto.proxy||path==="/manage")return autoPost(path,data);
+      try{return await direct.post(path,data)}
+      catch(e){
+        if(e instanceof Error&&e.message.startsWith("微信"))throw e;
+        const result=await autoPost(path,data).catch(()=>{throw e});
+        auto.proxy=true;
+        return result;
+      }
+    },
+  };
+}
+
+async function sharedClient(){
+  const configured=await kettu.call("settings.get","bridgeUrl")
+  const url=address(typeof configured==="string"?configured:"")||defaultUrl
+  const key=await kettu.call("settings.secret","bridgeKey")
+  if(key)return connect({url,key},true)
+  // A non-default address without its key is an explicit manual setup.
+  if(url!==defaultUrl)throw Error("setup")
+  return autoClient(await ensureAuto())
+}
+
 /** @param {string} connection */
 async function client(connection) {
   const config = await kettu.call("bots.credentials", { channel, connection });
-  return connect(config);
+  const url = address(config.url)
+  if(config.key)return connect({url:url||defaultUrl,key:config.key},false)
+  const shared=await sharedClient()
+  // A key from plugin settings must never go to an unrelated local service.
+  if(url&&url!==shared.url)throw Error("微信桥接端口与插件设置不同，请填写该端口的密钥")
+  return shared
 }
-/** @param {{url:string,key:string}|Record<string,string>} config */
-function connect(config) {
-  const url = config.url.replace(/\/$/, "");
+/** @param {string} connection @param {string} identity @param {boolean} shared */
+async function checkIdentity(connection,identity,shared){
+  if(!identity)throw Error("微信桥接未返回账号")
+  const name="bound."+connection
+  const bound=await kettu.call("storage.get",name)
+  if(shared&&bound&&bound!==identity)throw Error("微信账号已变更，请重新绑定渠道")
+  if(bound!==identity)await kettu.call("storage.set",name,identity)
+}
+/** @param {{url:string,key:string}} config @param {boolean} shared */
+function connect(config,shared) {
+  const url=config.url
   if (!local.test(url) || !config.key) throw Error("检查本机地址与密钥");
   const headers = { Authorization: "Bearer " + config.key };
   return {
-    url,
+    url,shared,auto:false,
     headers,
     /** @param {string} path @param {object} data */
     async post(path, data = {}) {
@@ -23,16 +224,7 @@ function connect(config) {
         timeoutMs: 50000,
         redirect: "manual",
       });
-      if (r.status !== 200)
-        throw Error(
-          r.status === 401
-            ? "微信授权失效，请重新扫码"
-            : r.status === 429
-              ? "微信限流，请稍后重试"
-              : r.status === 409
-                ? "微信会话不可用，请先发消息"
-                : "微信桥接请求失败 " + r.status,
-        );
+      if (r.status !== 200) throw httpError(r.status);
       return JSON.parse(r.body);
     },
   };
@@ -68,6 +260,8 @@ async function listen(connection, token) {
     try {
       const c = await client(connection);
       const identity = await c.post("/identity");
+      if (!live()) return;
+      await checkIdentity(connection,identity.id,c.shared);
       if (!live()) return;
       await kettu.call("bots.channelStatus", {
         ...base,
@@ -170,6 +364,7 @@ kettu.on("botChannel.stop", ({ connection }) => {
 async function deliver(e) {
   if (!e.connection) throw Error("缺少渠道连接");
   const c = await client(e.connection);
+  if(c.shared)await checkIdentity(e.connection,(await c.post("/identity")).id,true)
   const { title, body, files = [] } = e.payload;
   const id = "messageId" in e ? e.messageId : null;
   const status = "status" in e.payload ? e.payload.status : undefined;
@@ -228,10 +423,7 @@ async function management(id) {
     if (!active.has(id)) throw Error("offline");
     return client(id);
   }
-  const url = await kettu.call("settings.get", "bridgeUrl");
-  const key = await kettu.call("settings.secret", "bridgeKey");
-  if (typeof url !== "string" || !url || !key) throw Error("setup");
-  return connect({ url, key });
+  return sharedClient()
 }
 /** @param {string} locale */
 function language(locale) {
@@ -272,18 +464,35 @@ kettu.on("view.data", async ({ params, locale }) => {
   const refresh = { id: "refresh", label: tr("刷新", "Refresh") };
   try {
     const c = await management(id);
-    const s = await c.post("/manage", { action: "status" });
+    let s = await c.post("/manage", { action: "status" });
+    // Opening the page is enough: request a QR as soon as the bridge is reachable.
+    const loginKey = c.url + "|" + (s.account || "");
+    if ((!s.account || s.expired) && s.phase === "idle" && !autoLogin.has(loginKey)) {
+      autoLogin.add(loginKey);
+      try {
+        s = await c.post("/manage", { action: "login" });
+      } catch (e) {
+        autoLogin.delete(loginKey);
+        throw e;
+      }
+    } else if (s.account && !s.expired && !["loading", "scan", "verify"].includes(s.phase)) {
+      autoLogin.delete(loginKey);
+    }
     const waiting = ["scan", "loading", "verify"].includes(s.phase);
     const text =
       s.phase === "failed"
         ? tr("扫码超时或网络异常，请重试", "Login failed. Try again.")
         : s.phase === "mismatch"
           ? tr(
-              "账号与原绑定不同，请使用另一个端口",
-              "Account mismatch. Use a new port.",
+              "微信返回的 Bot 标识已改变，原绑定已保留。请用原账号重试或在新端口配对。",
+              "Weixin returned a different bot ID. Existing settings preserved. Retry with the original account or pair on another port.",
             )
           : s.phase === "loading"
             ? tr("正在请求微信授权…", "Requesting authorization…")
+            : s.phase === "scan"
+              ? tr("用微信扫码并确认", "Scan and confirm in Weixin")
+              : s.phase === "verify"
+                ? tr("请在下方输入微信验证码", "Enter the Weixin code below")
             : s.expired
               ? tr("授权过期，请重新扫码", "Authorization expired")
               : s.online
@@ -297,9 +506,9 @@ kettu.on("view.data", async ({ params, locale }) => {
     blocks.push({
       type: "notice",
       title: text,
-      text: c.url + (s.account ? "  ·  " + s.account : ""),
+      text: (c.shared?(c.auto?tr("自动配置","Automatic"):tr("插件设置","Plugin settings")):tr("渠道独立配置","Channel override"))+" · "+c.url + (s.account ? "  ·  " + s.account : ""),
       tone:
-        s.expired || ["failed", "mismatch"].includes(s.phase)
+        waiting ? "info" : s.expired || ["failed", "mismatch"].includes(s.phase)
           ? "warning"
           : s.online
             ? "success"
@@ -317,6 +526,23 @@ kettu.on("view.data", async ({ params, locale }) => {
             refresh,
           ],
     });
+    if (
+      c.shared &&
+      s.account &&
+      !s.online &&
+      !s.expired &&
+      !waiting &&
+      !["failed", "mismatch"].includes(s.phase)
+    )
+      blocks.push({
+        type: "notice",
+        tone: "info",
+        title: tr("最后一步：在 Bot 里添加微信增强", "Last step: add Weixin Plus to the Bot"),
+        text: tr(
+          "打开目标 Bot 的「渠道」→ 添加「微信增强」，本机地址保持默认、桥接密钥留空并连接；之后在微信里按 Kettu 的提示发送 /pair 验证码。已添加则稍等或刷新，或重新开启该渠道；连接后这里显示「微信在线」。",
+          "Open the target Bot's Entries, add Weixin Plus, keep the default URL and leave the key blank, then connect; in Weixin, send /pair with the code Kettu shows. If already added, wait or Refresh, or turn that channel off and on again; this page shows Online once connected.",
+        ),
+      });
     if (s.phase === "scan" && s.image?.startsWith("data:image/png;base64,"))
       blocks.push({
         type: "image",
@@ -345,7 +571,12 @@ kettu.on("view.data", async ({ params, locale }) => {
     const p = s.prefs;
     if (!waiting) {
       /** @type {import('@kettuai/plugin-api').PageFormField[]} */
-      const fields = [];
+      const fields = [{
+        type:"choice",key:"mode",label:tr("消息格式","Message format"),
+        value:p.mode||(p.plain?"raw":"compat"),
+        description:tr("原生排版由微信客户端决定，群聊回退为兼容模式。完全原文仅按长度分段。","Native rendering depends on Weixin. Groups use compatibility mode. Raw only splits by length."),
+        options:[{value:"compat",label:tr("兼容纯文本","Compatible text")},{value:"markdown",label:tr("原生 Markdown（私聊）","Native Markdown (DM)")},{value:"raw",label:tr("完全原文","Unmodified text")}]
+      }];
       for (const [key, zh, en] of [
         ["progress", "通知任务进度", "Progress updates"],
         ["typing", "显示正在输入", "Typing indicator"],
@@ -361,13 +592,8 @@ kettu.on("view.data", async ({ params, locale }) => {
         ],
         [
           "render",
-          "本机 Chrome 或 Chromium 渲染表格、Mermaid 和公式",
-          "Render tables, Mermaid and math in local Chrome",
-        ],
-        [
-          "plain",
-          "发送原文，跳过排版和转图",
-          "Raw text without formatting or rendering",
+          "Mermaid 和公式转图，兼容模式另含表格",
+          "Render Mermaid and math, plus tables in compatible mode",
         ],
       ])
         fields.push({
@@ -416,21 +642,29 @@ kettu.on("view.data", async ({ params, locale }) => {
     return { blocks, refreshSeconds: waiting ? 5 : 30 };
   } catch (e) {
     const setup = e instanceof Error && e.message === "setup";
+    const locked = e instanceof Error && e.message === "auto-locked";
     blocks.push({
       type: "notice",
       tone: "warning",
       title: setup
-        ? tr("连接本机微信服务", "Connect the local bridge")
-        : tr("暂时无法连接", "Bridge unavailable"),
+        ? tr("填写该端口的桥接密钥", "Enter this port's bridge key")
+        : locked
+          ? tr("该端口需要手动解锁", "This port needs manual unlock")
+          : tr("无法连接本机微信服务", "Could not connect to the local bridge"),
       text: setup
         ? tr(
-            "在运行 Bot 的电脑启动桥接。Linux 执行 ./linux.sh setup，Mac 双击「配置微信.command」。将地址和密钥填入插件设置中的「首次扫码」，再刷新此页。",
-            "Run ./linux.sh setup on Linux or 配置微信.command on Mac on the Bot host. Enter its URL and key in the plugin settings, then refresh.",
+            "填写了非默认地址时，还需要在下方「高级 · 桥接密钥」填写该端口的密钥。默认地址无需填写，会自动配置。",
+            "When a non-default address is set, also enter its key under “Advanced · Bridge key” below. The default address needs no fields; it is configured automatically.",
           )
-        : tr(
-            "确认服务已启动，检查本机地址和桥接密钥。",
-            "Check the service, URL and key.",
-          ),
+        : locked
+          ? tr(
+              "该端口已有口令保护的微信账号。请在下方填写该端口的桥接密钥，或在「高级 · 本机地址」换一个空闲端口自动配置。",
+              "This port already has a passphrase-protected Weixin account. Enter its bridge key below, or set a free port under “Advanced · Local URL” to configure automatically.",
+            )
+          : tr(
+              "请点「刷新」重试。仍失败时，请确认已安装 Node.js 24 或更高版本、8787 端口空闲；也可在下方高级设置填写本机地址和桥接密钥。",
+              "Select Refresh to retry. If it still fails, check that Node.js 24 or later is installed and port 8787 is free, or fill in the advanced URL and bridge key below.",
+            ),
       actions: [refresh],
     });
     return { blocks };
@@ -452,10 +686,10 @@ kettu.on("view.action", async ({ action, params, values, locale }) => {
     };
   try {
     if (["login", "save", "verify"].includes(action)) {
-      const c = await management(params?.connection ?? "");
+      const c = await management(params?.connection ?? active.keys().next().value ?? "");
       if (action === "verify" && !/^\d{4,10}$/.test(String(values?.code || "")))
         return { error: tr("请检查验证码", "Check verification code") };
-      await c.post("/manage", { ...values, action });
+      await c.post("/manage", { ...values, action, ...(action==="save"&&values?.mode?{plain:values.mode==="raw"}:{}) });
     }
     await kettu.call("views.refresh", { view: "manage" });
     return action === "save" ? { notice: tr("已保存", "Saved") } : {};

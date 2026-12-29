@@ -14,7 +14,7 @@ secret="$config/kettu-weixin/$port.cred"
 state="${XDG_STATE_HOME:-$HOME/.local/state}"
 export XDG_STATE_HOME="$state"
 check_node() {
-  node -e 'const [major,minor]=process.versions.node.split(".").map(Number);if(major<22||(major===22&&minor<12)){console.error("需要 Node.js 22.12 或更高版本");process.exit(1)}'
+  node -e 'const major=Number(process.versions.node.split(".")[0]);if(major<24){console.error("需要 Node.js 24 或更高版本");process.exit(1)}'
 }
 # Use the Node runtime bundled with the active Kettu release when the system Node is too old.
 if ! check_node >/dev/null 2>&1 && command -v kettu >/dev/null; then
@@ -32,10 +32,24 @@ case "${1:-check}" in
     command -v node
     node -v
     check_node
+    browser=""
     for app in npm kettu systemctl systemd-creds google-chrome chromium chromium-browser fc-match; do
-      if command -v "$app" >/dev/null; then command -v "$app"; fi
+      if command -v "$app" >/dev/null; then
+        command -v "$app"
+        case "$app" in google-chrome|chromium|chromium-browser) browser="$app";; esac
+      fi
     done
-    if command -v systemctl >/dev/null; then systemctl --version | sed -n '1p'; fi
+    if [[ -z "${WEIXIN_CHROMIUM:-}" && -z "$browser" ]]; then
+      echo '转图浏览器: 未找到（可选，转图会回退文字）'
+    fi
+    if command -v systemctl >/dev/null; then
+      systemctl --version | sed -n '1p'
+      if systemctl --user show --property=Version >/dev/null 2>&1; then
+        echo 'systemd 用户会话可用'
+      else
+        echo 'systemd 用户会话不可用（可用前台或 tmux）'
+      fi
+    fi
     if command -v fc-match >/dev/null; then fc-match ':lang=zh-cn'; fi
     if [[ -d bridge/node_modules/qrcode ]]; then
       node --input-type=module -e 'await import("./bridge/start.mjs"); console.log("桥接模块可加载")'

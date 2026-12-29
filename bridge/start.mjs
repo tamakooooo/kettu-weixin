@@ -111,8 +111,20 @@ export async function start() {
     process.exitCode = 1;
   });
   server.listen(port, "127.0.0.1", () => {
-    console.log("微信桥接服务 http://127.0.0.1:" + port);
-    if (process.stdout.isTTY && !process.argv.includes("--background"))
+    const url = "http://127.0.0.1:" + port;
+    if (process.argv.includes("--plugin")) {
+      // Read by the plugin's own process: never logged or shown to the user.
+      console.log("KETTU_WEIXIN_READY " + JSON.stringify({ url, key: a.key }));
+      return;
+    }
+    console.log("微信桥接服务 " + url);
+    if (process.stdout.isTTY && !process.argv.includes("--background")) {
       console.log("仅填写到本机 Kettu，请勿分享：", a.key);
+      console.log(
+        a.token
+          ? "请打开 Kettu 插件页「微信增强」；若还没添加 Bot 渠道，在渠道里选「微信增强」时保持默认地址、密钥留空即可复用插件设置。"
+          : "尚未登录：把上面的地址和密钥填入 Kettu 插件页「微信增强」的「首次扫码 · 本机地址 / 桥接密钥」，然后在页内点「获取二维码」。",
+      );
+    }
   });
 }

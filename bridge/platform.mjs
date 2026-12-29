@@ -1,6 +1,14 @@
-import { accessSync, constants, readFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join, isAbsolute } from "node:path";
+import { dirname, join, isAbsolute } from "node:path";
 import { randomBytes, hkdfSync, scryptSync } from "node:crypto";
 import { vault } from "./state.mjs";
 
@@ -29,6 +37,7 @@ export function chromiumOptions(
       "/usr/bin/chromium-browser",
       "/usr/bin/google-chrome-stable",
       "/usr/bin/google-chrome",
+      "/snap/bin/chromium",
       "/opt/google/chrome/chrome",
     ].find(available);
     if (!path) throw Error("找不到 Chromium");
@@ -37,13 +46,66 @@ export function chromiumOptions(
   return { ...options, channel: "chrome" };
 }
 
-// The deployment secret never lives alongside the encrypted account or in argv.
-export function linuxStorage(profile, env = process.env, read = readFileSync) {
+function linuxStateDir(profile, env) {
   const home = env.XDG_STATE_HOME || join(homedir(), ".local", "state");
   if (!isAbsolute(home)) throw Error("XDG_STATE_HOME 必须使用绝对路径");
-  const dir = join(home, "kettu-weixin", profile);
+  return join(home, "kettu-weixin", profile);
+}
+
+export function linuxAutoKeyPath(profile, env = process.env) {
+  const home = env.XDG_CONFIG_HOME || join(homedir(), ".config");
+  if (!isAbsolute(home)) throw Error("XDG_CONFIG_HOME 必须使用绝对路径");
+  if (!/^[a-z0-9-]+$/i.test(profile)) throw Error("配置名无效");
+  return join(home, "kettu-weixin", profile + ".key");
+}
+
+/**
+ * Unlock key created by the Kettu plugin for a profile it initialized itself.
+ * An existing vault without this key is left alone so a manual passphrase is never replaced.
+ */
+function linuxAutoKey(profile, env) {
+  const dir = linuxStateDir(profile, env);
+  const path = linuxAutoKeyPath(profile, env);
+  let key = "";
+  try {
+    key = readFileSync(path, "utf8").trim();
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  if (key.length >= 16) return key;
+  let hasVault = false;
+  try {
+    hasVault = readdirSync(dir).some((name) => name.endsWith(".bin"));
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  if (hasVault) {
+    const locked = Error("该端口已有口令保护的账号");
+    // @ts-ignore Node 的错误码
+    locked.code = "LOCKED";
+    throw locked;
+  }
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const fresh = randomBytes(32).toString("hex");
+  try {
+    writeFileSync(path, fresh + "\n", { mode: 0o600, flag: "wx" });
+    return fresh;
+  } catch (e) {
+    if (e.code === "EEXIST") {
+      const again = readFileSync(path, "utf8").trim();
+      if (again.length >= 16) return again;
+    }
+    throw e;
+  }
+}
+
+// The deployment secret never lives alongside the encrypted account or in argv.
+export function linuxStorage(profile, env = process.env, read = readFileSync) {
+  const dir = linuxStateDir(profile, env);
   let pass;
-  if (env.CREDENTIALS_DIRECTORY) {
+  if (env.WEIXIN_AUTO_UNLOCK === "1") {
+    pass = linuxAutoKey(profile, env);
+  } else if (env.CREDENTIALS_DIRECTORY) {
     pass = read(join(env.CREDENTIALS_DIRECTORY, "weixin-key"), "utf8");
   } else if (env.WEIXIN_UNLOCK_FD === "3") {
     pass = read(3, "utf8");

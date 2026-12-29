@@ -186,6 +186,31 @@ test("超长报告完整保留，普通网址不会从中间断开", async () =>
     { text: "**abc**" },
   ]);
 });
+test("消息格式保存校验模式并兼容旧版 plain", async (t) => {
+  const store = { data: {}, flush() {} };
+  const call = await local(t, store);
+  assert.equal(
+    (await call("/manage", { action: "save", mode: "unsupported" })).status,
+    400,
+  );
+  const markdown = await (
+    await call("/manage", { action: "save", mode: "markdown", render: true })
+  ).json();
+  assert.equal(markdown.prefs.mode, "markdown");
+  assert.equal(markdown.prefs.plain, false);
+  assert.equal(markdown.prefs.render, true);
+  assert.equal(store.data.prefs.mode, "markdown");
+  const raw = await (
+    await call("/manage", { action: "save", plain: true })
+  ).json();
+  assert.equal(raw.prefs.mode, "raw");
+  assert.equal(raw.prefs.plain, true);
+  const compat = await (
+    await call("/manage", { action: "save", plain: false })
+  ).json();
+  assert.equal(compat.prefs.mode, "compat");
+  assert.equal(compat.prefs.plain, false);
+});
 test("扫码管理生成 PNG 并拒绝换绑另一个账号", async () => {
   const manage = manager(
     { id: "one", key: "local" },

@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "kettu-weixin",
   "displayName": "微信增强 · Weixin Plus",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "在 macOS 或 Linux 上通过本机桥接把微信连接到 Kettu Bot 渠道。可选从指定域名下载图片，并在本机生成图表图片。",
   "extensions": {
     "sh.kettu": {
@@ -11,7 +11,8 @@
       "script": "./sh.kettu/main.js",
       "permissions": [
         "bots.bridge",
-        "network.custom"
+        "network.custom",
+        "process.run"
       ],
       "botChannels": [
         {
@@ -39,23 +40,22 @@
               "zh-CN": "微信增强"
             },
             "help": {
-              "en": "On the computer that runs the Bot, start the local bridge (./linux.sh start on Linux or 启动微信.command on macOS). Then open Marketplace › Installed › Weixin Plus to scan the QR code or enter the bridge URL and key.",
-              "zh-CN": "先在运行 Bot 的电脑上启动本机桥接（Linux 执行 ./linux.sh start，macOS 双击「启动微信.command」）。然后打开 市场 → 已安装 → 微信增强，扫码或填写桥接地址和密钥。"
+              "zh-CN": "在本机 Kettu 打开微信增强插件页并直接扫码；插件会自动配置本机服务。随后在 Bot 的渠道添加「微信增强」，本机地址保持默认、桥接密钥留空即可。",
+              "en": "Open the Weixin Plus plugin page in Kettu and scan; the plugin configures its local bridge automatically. Then add Weixin Plus in the Bot's Entries, keeping the default URL and leaving the key blank."
             },
             "fields": [
               {
                 "key": "url",
                 "type": "url",
-                "required": true,
                 "title": {
                   "en": "Local URL",
                   "zh-CN": "本机地址"
-                }
+                },
+                "default": "http://127.0.0.1:8787"
               },
               {
                 "key": "key",
                 "type": "secret",
-                "required": true,
                 "title": {
                   "en": "Bridge key",
                   "zh-CN": "桥接密钥"
@@ -90,20 +90,25 @@
           "key": "bridgeUrl",
           "type": "url",
           "title": {
-            "en": "Setup · Local URL",
-            "zh-CN": "首次扫码 · 本机地址"
+            "en": "Advanced · Local URL",
+            "zh-CN": "高级 · 本机地址"
           },
           "description": {
-            "en": "Optional before pairing. Use the URL printed by the local bridge. Existing connections are managed on the plugin page under Marketplace › Installed.",
-            "zh-CN": "在 Kettu 内首次扫码或尚未添加渠道时填写。已添加的渠道可直接在「市场 → 已安装 → 微信增强」的插件页管理。"
-          }
+            "en": "Leave empty for automatic setup. Set this only to use an existing bridge on another port or when automatic startup fails.",
+            "zh-CN": "通常留空，插件会自动启动并配置本机服务。仅在自动启动失败或使用已有独立端口时填写。"
+          },
+          "default": "http://127.0.0.1:8787"
         },
         {
           "key": "bridgeKey",
           "type": "secret",
           "title": {
-            "en": "Setup · Bridge key",
-            "zh-CN": "首次扫码 · 桥接密钥"
+            "en": "Advanced · Bridge key",
+            "zh-CN": "高级 · 桥接密钥"
+          },
+          "description": {
+            "en": "Leave empty for automatic setup. Set this only for a manually started bridge or another port. Keep it private.",
+            "zh-CN": "通常留空，插件会自动生成并读取本机密钥。仅在自动启动失败或使用已有独立端口时填写。请勿分享。"
           }
         }
       ],
