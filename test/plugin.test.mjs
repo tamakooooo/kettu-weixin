@@ -298,7 +298,8 @@ test("插件页有运行中的连接时直接显示状态，无需先点切换",
   }
 });
 test("打开插件页自动启动桥接并直接显示二维码", async () => {
-  const origin = "http://127.0.0.1:8787";
+  let origin = "";
+  let port = "";
   let phase = "idle";
   let logins = 0;
   let started = false;
@@ -316,7 +317,11 @@ test("打开插件页自动启动桥接并直接显示二维码", async () => {
           exitCode: 0,
           stdout: JSON.stringify(
             started
-              ? { ok: true, url: origin, key: "auto-secret" }
+              ? {
+                  ok: true,
+                  url: "http://127.0.0.1:" + o.env.WEIXIN_PORT,
+                  key: "auto-secret",
+                }
               : { ok: false, reason: "missing" },
           ),
         };
@@ -350,6 +355,8 @@ test("打开插件页自动启动桥接并直接显示二维码", async () => {
     },
     processStart: async (program) => {
       started = true;
+      port = program.options.env.WEIXIN_PORT;
+      origin = "http://127.0.0.1:" + port;
       // Emit before process.start resolves, as a fast local server can.
       await program.output(
         "KETTU_WEIXIN_READY " +
@@ -368,11 +375,14 @@ test("打开插件页自动启动桥接并直接显示二维码", async () => {
   const launch = p.programs[0].options;
   assert.equal(launch.command, "/bin/sh");
   assert.equal(launch.env?.WEIXIN_AUTO_UNLOCK, "1");
-  assert.equal(launch.env?.WEIXIN_PORT, "8787");
+  assert.match(launch.env?.WEIXIN_PORT, /^87(?:8[7-9]|9[0-9])$/);
+  assert.equal(launch.env?.WEIXIN_PORT, port);
+  assert.equal(p.storage.get("autoPort"), port);
   assert.ok(!JSON.stringify(p.commands).includes("auto-secret"));
   const notice = page.blocks.find((b) => b.type === "notice");
   assert.match(notice.title, /扫码/);
   assert.match(notice.text, /自动配置/);
+  assert.match(notice.text, new RegExp("127\\.0\\.0\\.1:" + port));
   const image = page.blocks.find((b) => b.type === "image");
   assert.equal(image.src, "data:image/png;base64,AA==");
   assert.equal(page.refreshSeconds, 5);
@@ -383,7 +393,123 @@ test("打开插件页自动启动桥接并直接显示二维码", async () => {
   });
   assert.equal(logins, 1);
   assert.equal(p.programs.length, 1);
+  assert.match(
+    again.blocks.find((b) => b.type === "notice").text,
+    new RegExp("127\\.0\\.0\\.1:" + port),
+  );
   assert.ok(again.blocks.some((b) => b.type === "image"));
+});
+
+test("已保存的自动端口固定复用，渠道默认地址跟随该端口", async () => {
+  const origin = "http://127.0.0.1:8791";
+  const ports = [];
+  const calls = [];
+  const p = loadPlugin(process.cwd(), {
+    storage: { autoPort: "8791" },
+    fetch: () => {
+      throw Error("自动模式不应直接访问网络");
+    },
+    processRun: (o) => {
+      ports.push(o.env.WEIXIN_PORT);
+      const args = o.args || [];
+      const at = args.indexOf("agent");
+      const command = args[at + 1];
+      if (command === "info")
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ ok: true, url: origin, key: "auto-secret" }),
+        };
+      calls.push(JSON.parse(o.input || "{}"));
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          id: "wx",
+          label: "Weixin",
+          phase: "idle",
+          online: true,
+          account: "wx",
+          prefs: { mode: "compat", groups: [], hosts: [] },
+        }),
+      };
+    },
+  });
+  const page = await p.hook("view.data", {
+    view: "manage",
+    params: {},
+    locale: "zh-CN",
+  });
+  assert.equal(p.programs.length, 0);
+  assert.ok(ports.length > 0 && ports.every((value) => value === "8791"));
+  assert.match(
+    page.blocks.find((b) => b.type === "notice").text,
+    /127\.0\.0\.1:8791/,
+  );
+  p.setCredentials("c", { url: "http://127.0.0.1:8787/" });
+  const result = await p.hook("botChannel.test", {
+    channel: "weixin-plus",
+    connection: { id: "c" },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(p.storage.get("autoPort"), "8791");
+});
+
+test("首次随机端口被占用时改用下一个空闲端口并保存", async () => {
+  const used = [];
+  const ports = [];
+  let attempts = 0;
+  const p = loadPlugin(process.cwd(), {
+    fetch: () => {
+      throw Error("自动模式不应直接访问网络");
+    },
+    processRun: (o) => {
+      ports.push(o.env.WEIXIN_PORT);
+      const args = o.args || [];
+      const at = args.indexOf("agent");
+      if (args[at + 1] === "info")
+        return { exitCode: 0, stdout: JSON.stringify({ ok: false, reason: "missing" }) };
+      const data = JSON.parse(o.input || "{}");
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          phase: data.action === "login" ? "scan" : "idle",
+          image: "data:image/png;base64,AA==",
+          prefs: { mode: "compat", groups: [], hosts: [] },
+        }),
+      };
+    },
+    processStart: async (program) => {
+      attempts++;
+      const port = program.options.env.WEIXIN_PORT;
+      if (attempts === 1) {
+        used.push(port);
+        await program.exit(1);
+        return;
+      }
+      await program.output(
+        "KETTU_WEIXIN_READY " +
+          JSON.stringify({
+            url: "http://127.0.0.1:" + port,
+            key: "auto-secret",
+          }) +
+          "\n",
+      );
+    },
+  });
+  const page = await p.hook("view.data", {
+    view: "manage",
+    params: {},
+    locale: "zh-CN",
+  });
+  assert.equal(p.programs.length, 2);
+  assert.equal(used.length, 1);
+  const finalPort = p.storage.get("autoPort");
+  assert.match(finalPort, /^87(?:8[7-9]|9[0-9])$/);
+  assert.notEqual(finalPort, used[0]);
+  assert.ok(ports.includes(finalPort));
+  assert.match(
+    page.blocks.find((b) => b.type === "notice").text,
+    new RegExp("127\\.0\\.0\\.1:" + finalPort),
+  );
 });
 
 test("已有本机桥接时直接复用，不重复启动", async () => {
@@ -419,6 +545,7 @@ test("已有本机桥接时直接复用，不重复启动", async () => {
     locale: "zh-CN",
   });
   assert.equal(p.programs.length, 0);
+  assert.equal(p.storage.get("autoPort"), "8787");
   assert.ok(page.blocks.some((b) => b.type === "image"));
   assert.ok(!JSON.stringify(p.commands).includes("auto-secret"));
 });

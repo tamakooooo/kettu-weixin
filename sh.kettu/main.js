@@ -23,9 +23,33 @@ const launcher = [
   '[ -n "$n" ] || { echo "KETTU_WEIXIN_ERROR node"; exit 65; }',
   'if [ "$1" = "serve" ]; then shift; exec "$n" "$f" --setup --plugin "$@"; else shift; exec "$n" "$(dirname "$f")/agent.mjs" "$@"; fi',
 ].join("\n");
-const autoEnv={WEIXIN_AUTO_UNLOCK:"1",WEIXIN_PORT:"8787"};
-const auto={url:defaultUrl,key:"",ready:false,proxy:false,processId:""};
-/** @type {Promise<{url:string,key:string}>|null} */
+const portMin=8787,portMax=8799;
+/** @param {number} port */
+const portEnv=(port)=>({WEIXIN_AUTO_UNLOCK:"1",WEIXIN_PORT:String(port)});
+/** @param {unknown} value */
+const validPort=(value)=>{const n=Number(value);return Number.isInteger(n)&&n>=portMin&&n<=portMax};
+/** @returns {Promise<number|null>} */
+async function savedPort(){
+  const raw=await kettu.call("storage.get","autoPort");
+  if(raw===""||raw===null||raw===undefined)return null;
+  return validPort(raw)?Number(raw):null;
+}
+/** @param {number} port */
+async function rememberPort(port){
+  await kettu.call("storage.set","autoPort",String(port));
+}
+/** @param {number[]} exclude */
+function randomPorts(exclude){
+  const ports=[];
+  for(let p=portMin;p<=portMax;p++)if(!exclude.includes(p))ports.push(p);
+  for(let i=ports.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [ports[i],ports[j]]=[ports[j],ports[i]];
+  }
+  return ports;
+}
+const auto={url:defaultUrl,key:"",port:portMin,ready:false,proxy:false,processId:""};
+/** @type {Promise<{url:string,key:string,port:number}>|null} */
 let autoPending=null;
 const autoRuntime={procId:"",early:new Map(),exits:new Map()};
 /** @type {{id:string,buf:string,done:boolean,finish:(e?:Error|null,info?:{url:string,key:string})=>void}|null} */
@@ -63,20 +87,24 @@ kettu.on("process.exit",({id})=>{
     }
     return;
   }
-  if(bridgeWaiting&&bridgeWaiting.id===id&&!bridgeWaiting.done)
-    bridgeWaiting.finish(Error("auto-exit"));
+  if(bridgeWaiting&&bridgeWaiting.id===id&&!bridgeWaiting.done){
+    const error=Error("auto-exit");
+    // @ts-ignore Read when choosing another port after an early exit.
+    error.output=bridgeWaiting.buf;
+    bridgeWaiting.finish(error);
+  }
   if(auto.processId===id){auto.ready=false;auto.processId="";auto.key=""}
   autoRuntime.procId="";
 });
 
-/** @param {string[]} args @param {string|undefined} input @param {number} timeoutMs */
-async function autoHelper(args,input,timeoutMs=20000){
+/** @param {string[]} args @param {string|undefined} input @param {number} [timeoutMs] @param {number} [port] */
+async function autoHelper(args,input,timeoutMs=20000,port=portMin){
   const r=await kettu.call("process.run",{
     command:"/bin/sh",
     args:["-c",launcher,"sh","agent",...args],
     ...(input===undefined?{}:{input}),
     timeoutMs,
-    env:autoEnv,
+    env:portEnv(port),
   });
   if(r.exitCode!==0)throw Error("auto-helper");
   const lines=r.stdout.trim().split(/[\r\n]+/).filter(Boolean);
@@ -85,19 +113,25 @@ async function autoHelper(args,input,timeoutMs=20000){
   return JSON.parse(line);
 }
 
-/** Start a bridge owned by this plugin process; it ends with the plugin. */
-async function startAutoBridge(){
+/** @param {number} port Start a bridge owned by this plugin process; it ends with the plugin. */
+async function startAutoBridge(port){
   const started=await kettu.call("process.start",{
     command:"/bin/sh",
     args:["-c",launcher,"sh","serve"],
-    env:autoEnv,
+    env:portEnv(port),
   });
   autoRuntime.procId=started.id;
   const early=autoRuntime.early.get(started.id)||"";
   autoRuntime.early.delete(started.id);
   const died=autoRuntime.exits.get(started.id);
   autoRuntime.exits.delete(started.id);
-  if(died){autoRuntime.procId="";throw Error("auto-exit")}
+  if(died){
+    autoRuntime.procId="";
+    const error=Error("auto-exit");
+    // @ts-ignore Read when choosing another port after an early exit.
+    error.output=early;
+    throw error;
+  }
   return await new Promise((resolve,reject)=>{
     const w={
       id:started.id,buf:early,done:false,
@@ -121,57 +155,99 @@ async function startAutoBridge(){
   });
 }
 
-/** @param {string} path @param {object} data */
-async function autoPost(path,data){
-  const result=await autoHelper(["post",path],JSON.stringify(data),path==="/poll"?56000:20000);
+/** @param {string} path @param {object} data @param {number} port */
+async function autoPost(path,data,port){
+  const result=await autoHelper(["post",path],JSON.stringify(data),path==="/poll"?56000:20000,port);
   if(result&&result.__offline){auto.ready=false;auto.key="";throw Error("auto-offline")}
   if(result&&result.__error)throw Error("auto-"+result.__error);
   if(result&&typeof result.__status==="number")throw httpError(result.__status);
   return result;
 }
 
+/** @param {number} port */
+async function probePort(port){
+  let info=null;
+  try{info=await autoHelper(["info"],undefined,12000,port)}catch{}
+  if(info?.reason==="locked")return {locked:true};
+  if(info?.ok&&typeof info.key==="string"&&info.key)
+    return {info:{url:typeof info.url==="string"?info.url:"http://127.0.0.1:"+port,key:info.key}};
+  return {};
+}
+
+/** @param {number} port @param {{url:string,key:string}|null} existing */
+async function adoptPort(port,existing){
+  auto.port=port;
+  if(existing){
+    auto.url=existing.url;
+    auto.key=existing.key;
+    try{
+      await autoPost("/manage",{action:"status"},port);
+      auto.ready=true;
+      return {url:auto.url,key:auto.key,port};
+    }catch(e){
+      if(e instanceof Error&&e.message.startsWith("微信"))throw e;
+    }
+  }
+  const started=await startAutoBridge(port);
+  auto.url=started.url;
+  auto.key=started.key;
+  auto.processId=autoRuntime.procId;
+  auto.ready=true;
+  return {url:auto.url,key:auto.key,port};
+}
+
 async function ensureAuto(){
-  if(auto.ready&&auto.key)return {url:auto.url,key:auto.key};
+  if(auto.ready&&auto.key)return {url:auto.url,key:auto.key,port:auto.port};
   if(autoPending)return autoPending;
   autoPending=(async()=>{
     try{
-      let info=null;
-      try{info=await autoHelper(["info"],undefined,12000)}catch{}
-      if(info?.reason==="locked")throw Error("auto-locked");
-      if(info?.ok&&typeof info.key==="string"&&info.key){
-        auto.url=typeof info.url==="string"?info.url:defaultUrl;
-        auto.key=info.key;
+      const saved=await savedPort();
+      if(saved!==null){
+        const probed=await probePort(saved);
+        if(probed.locked)throw Error("auto-locked");
+        const result=await adoptPort(saved,probed.info||null);
+        await rememberPort(saved);
+        return result;
+      }
+      // Upgrades keep an existing automatic account on the default port.
+      const legacy=await probePort(portMin);
+      if(legacy.info){
+        const result=await adoptPort(portMin,legacy.info);
+        await rememberPort(portMin);
+        return result;
+      }
+      // First run picks a random free port and saves it; later runs reuse it.
+      let lastError=null;
+      for(const port of randomPorts(legacy.locked?[portMin]:[]).slice(0,3)){
         try{
-          await autoPost("/manage",{action:"status"});
-          auto.ready=true;
-          return {url:auto.url,key:auto.key};
+          const result=await adoptPort(port,null);
+          await rememberPort(port);
+          return result;
         }catch(e){
-          if(e instanceof Error&&e.message.startsWith("微信"))throw e;
+          lastError=e;
+          const output=e&&typeof e==="object"&&"output" in e?String(e.output):"";
+          if(e instanceof Error&&(e.message!=="auto-exit"||output.includes("KETTU_WEIXIN_ERROR")))break;
         }
       }
-      const started=await startAutoBridge();
-      auto.url=started.url;
-      auto.key=started.key;
-      auto.processId=autoRuntime.procId;
-      auto.ready=true;
-      return {url:auto.url,key:auto.key};
+      throw lastError||Error("auto-exit");
     }finally{autoPending=null}
   })();
   return autoPending;
 }
 
-/** @param {{url:string,key:string}} a */
+/** @param {{url:string,key:string,port?:number}} a */
 function autoClient(a){
   const direct=connect(a,true);
+  const port=a.port||auto.port;
   return {
     url:direct.url,shared:true,auto:true,headers:direct.headers,
     /** @param {string} path @param {object} data */
     async post(path,data={}){
-      if(auto.proxy||path==="/manage")return autoPost(path,data);
+      if(auto.proxy||path==="/manage")return autoPost(path,data,port);
       try{return await direct.post(path,data)}
       catch(e){
         if(e instanceof Error&&e.message.startsWith("微信"))throw e;
-        const result=await autoPost(path,data).catch(()=>{throw e});
+        const result=await autoPost(path,data,port).catch(()=>{throw e});
         auto.proxy=true;
         return result;
       }
@@ -195,8 +271,9 @@ async function client(connection) {
   const url = address(config.url)
   if(config.key)return connect({url:url||defaultUrl,key:config.key},false)
   const shared=await sharedClient()
-  // A key from plugin settings must never go to an unrelated local service.
-  if(url&&url!==shared.url)throw Error("微信桥接端口与插件设置不同，请填写该端口的密钥")
+  // The manifest default URL means automatic; a key from plugin settings must never
+  // go to an unrelated local service on an explicitly configured port.
+  if(url&&url!==defaultUrl&&url!==shared.url)throw Error("微信桥接端口与插件设置不同，请填写该端口的密钥")
   return shared
 }
 /** @param {string} connection @param {string} identity @param {boolean} shared */
@@ -662,8 +739,8 @@ kettu.on("view.data", async ({ params, locale }) => {
               "This port already has a passphrase-protected Weixin account. Enter its bridge key below, or set a free port under “Advanced · Local URL” to configure automatically.",
             )
           : tr(
-              "请点「刷新」重试。仍失败时，请确认已安装 Node.js 24 或更高版本、8787 端口空闲；也可在下方高级设置填写本机地址和桥接密钥。",
-              "Select Refresh to retry. If it still fails, check that Node.js 24 or later is installed and port 8787 is free, or fill in the advanced URL and bridge key below.",
+              "请点「刷新」重试。仍失败时，请确认已安装 Node.js 24 或更高版本、8787–8799 中有空闲端口；也可在下方高级设置填写本机地址和桥接密钥。",
+              "Select Refresh to retry. If it still fails, check that Node.js 24 or later is installed and a port in 8787–8799 is free, or fill in the advanced URL and bridge key below.",
             ),
       actions: [refresh],
     });
