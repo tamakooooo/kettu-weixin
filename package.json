@@ -1,10 +1,13 @@
 {
   "name": "kettu-weixin",
+  "version": "0.3.0",
   "private": true,
+  "description": "Weixin Plus: a Kettu Bot channel plugin with a local macOS/Linux bridge",
   "type": "module",
   "scripts": {
     "check": "bridge/node_modules/.bin/tsc -p jsconfig.json",
-    "test": "node --test"
+    "test": "node --test",
+    "pack": "node pack.mjs"
   },
   "devDependencies": {
     "@kettuai/plugin-api": "^1.0.0",

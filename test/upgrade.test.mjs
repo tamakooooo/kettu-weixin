@@ -281,7 +281,7 @@ test("回复文本、图片和文档按顺序传到同一桥接端口", async ()
     },
   });
   await plugin.hook("botChannel.reply", {
-    channel: "weixin",
+    channel: "weixin-plus",
     connection: "c",
     chatId: "a",
     messageId: "1",

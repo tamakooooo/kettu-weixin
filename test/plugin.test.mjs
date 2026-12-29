@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { loadPlugin } from "@kettuai/plugin-api/testing";
 import { bridge } from "../bridge/server.mjs";
@@ -30,7 +31,7 @@ test("Kettu 渠道测试与主动消息", async () => {
   assert.equal(
     (
       await p.hook("botChannel.test", {
-        channel: "weixin",
+        channel: "weixin-plus",
         connection: { id: "c" },
       })
     ).ok,
@@ -39,7 +40,7 @@ test("Kettu 渠道测试与主动消息", async () => {
   assert.equal(
     (
       await p.hook("botChannel.send", {
-        channel: "weixin",
+        channel: "weixin-plus",
         connection: "c",
         isDirect: true,
         chatId: "u",
@@ -153,4 +154,67 @@ test("本机鉴权、精确消息 ID、未确认重投和游标持久化", async
   assert.equal(saved, undefined);
   await poll(batch.id);
   assert.equal(saved.cursor, "cursor");
+});
+
+test("插件清单使用统一品牌，不再向侧边栏添加重复入口", () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../plugin.json", import.meta.url), "utf8"),
+  );
+  const ext = manifest.extensions["sh.kettu"];
+  assert.equal(manifest.displayName, "微信增强 · Weixin Plus");
+  assert.deepEqual(ext.title, { en: "Weixin Plus", "zh-CN": "微信增强" });
+  assert.equal(ext.botChannels[0].id, "weixin-plus");
+  assert.equal(ext.botChannels[0].title["zh-CN"], "微信增强");
+  assert.equal(ext.botChannels[0].shortLabel, "WX+");
+  assert.equal(ext.slots, undefined);
+  const view = ext.views.find((v) => v.id === "manage");
+  assert.equal(view.page, true);
+  assert.equal(view.title["zh-CN"], "微信增强");
+});
+test("插件页有运行中的连接时直接显示状态，无需先点切换", async () => {
+  const calls = [];
+  const url = "http://127.0.0.1:8787";
+  const p = loadPlugin(process.cwd(), {
+    credentials: { c1: { url, key: "secret" } },
+    fetch: (req) => {
+      calls.push(req);
+      if (req.url.endsWith("/identity"))
+        return { status: 200, body: JSON.stringify({ id: "wx", label: "微信 wx" }) };
+      if (req.url.endsWith("/poll"))
+        return { status: 200, body: JSON.stringify({ id: "", rows: [] }) };
+      if (req.url.endsWith("/manage"))
+        return {
+          status: 200,
+          body: JSON.stringify({
+            phase: "done",
+            online: true,
+            account: "wx",
+            prefs: { groups: [], hosts: [] },
+          }),
+        };
+      throw Error("unexpected " + req.url);
+    },
+  });
+  await p.hook("botChannel.start", {
+    connection: { id: "c1", botName: "测试 Bot" },
+  });
+  try {
+    const page = await p.hook("view.data", {
+      view: "manage",
+      params: {},
+      locale: "zh-CN",
+    });
+    const account = page.blocks.find((b) => b.type === "form" && b.id === "account");
+    assert.equal(account.fields[0].value, "c1");
+    const status = page.blocks.find((b) => b.type === "notice");
+    assert.equal(status.tone, "success");
+    assert.match(status.title, /微信在线/);
+    const manage = calls.find((c) => c.url === url + "/manage");
+    assert.ok(manage);
+    const body =
+      typeof manage.body === "string" ? JSON.parse(manage.body) : manage.body;
+    assert.deepEqual(body, { action: "status" });
+  } finally {
+    await p.hook("botChannel.stop", { connection: "c1" });
+  }
 });

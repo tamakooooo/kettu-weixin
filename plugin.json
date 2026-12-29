@@ -1,40 +1,46 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "kettu-weixin",
-  "displayName": "微信 · Weixin",
-  "version": "0.2.1",
-  "description": "通过本机服务连接微信与 Kettu Bot。可选下载指定域名的图片、在本机生成图表。",
+  "displayName": "微信增强 · Weixin Plus",
+  "version": "0.3.0",
+  "description": "在 macOS 或 Linux 上通过本机桥接把微信连接到 Kettu Bot 渠道。可选从指定域名下载图片，并在本机生成图表图片。",
   "extensions": {
     "sh.kettu": {
       "format": 1,
       "api": 1,
       "script": "./sh.kettu/main.js",
-      "permissions": ["bots.bridge", "network.custom"],
+      "permissions": [
+        "bots.bridge",
+        "network.custom"
+      ],
       "botChannels": [
         {
-          "id": "weixin",
+          "id": "weixin-plus",
           "title": {
-            "en": "Weixin",
-            "zh-CN": "微信"
+            "en": "Weixin Plus",
+            "zh-CN": "微信增强"
           },
-          "shortLabel": "WX",
+          "shortLabel": "WX+",
           "capabilities": {
             "direct": true,
             "group": true,
             "pairing": true,
-            "replyModes": ["summary", "full"],
+            "replyModes": [
+              "summary",
+              "full"
+            ],
             "proactiveSend": true,
             "outboundFiles": true
           },
           "connection": {
             "ownerIdentity": "connection",
             "noun": {
-              "en": "Weixin",
-              "zh-CN": "微信"
+              "en": "Weixin bridge",
+              "zh-CN": "微信增强"
             },
             "help": {
-              "zh-CN": "在 Bot 所在主机运行 Linux 的 ./linux.sh start 或 Mac 的「启动微信.command」，扫码后填写本机服务显示的地址和密钥。",
-              "en": "Start the local bridge and scan the QR in the terminal or Weixin channels. Enter its local URL and key."
+              "en": "On the computer that runs the Bot, start the local bridge (./linux.sh start on Linux or 启动微信.command on macOS). Then open Marketplace › Installed › Weixin Plus to scan the QR code or enter the bridge URL and key.",
+              "zh-CN": "先在运行 Bot 的电脑上启动本机桥接（Linux 执行 ./linux.sh start，macOS 双击「启动微信.command」）。然后打开 市场 → 已安装 → 微信增强，扫码或填写桥接地址和密钥。"
             },
             "fields": [
               {
@@ -56,6 +62,10 @@
                 }
               }
             ]
+          },
+          "description": {
+            "en": "Chat with Kettu Bots in Weixin through the Weixin Plus local bridge. Supports text, photos, common documents and video.",
+            "zh-CN": "通过微信增强的本机桥接在微信里与 Kettu Bot 对话，支持文字、图片、常见文档和视频。"
           }
         }
       ],
@@ -64,21 +74,15 @@
           "id": "manage",
           "kind": "page",
           "title": {
-            "en": "Weixin channels",
-            "zh-CN": "微信渠道"
-          }
-        }
-      ],
-      "slots": [
-        {
-          "slot": "sidebar.page",
-          "id": "weixin",
-          "title": {
-            "en": "Weixin channels",
-            "zh-CN": "微信渠道"
+            "en": "Weixin Plus",
+            "zh-CN": "微信增强"
           },
-          "view": "manage",
-          "icon": "list"
+          "description": {
+            "en": "Sign in to Weixin and manage bridge preferences.",
+            "zh-CN": "扫码登录微信并管理桥接偏好。"
+          },
+          "icon": "comment",
+          "page": true
         }
       ],
       "settings": [
@@ -90,8 +94,8 @@
             "zh-CN": "首次扫码 · 本机地址"
           },
           "description": {
-            "en": "Optional before pairing. Use the URL printed by the local service.",
-            "zh-CN": "在 Kettu 内首次扫码时填写。已有渠道可直接在侧栏管理。"
+            "en": "Optional before pairing. Use the URL printed by the local bridge. Existing connections are managed on the plugin page under Marketplace › Installed.",
+            "zh-CN": "在 Kettu 内首次扫码或尚未添加渠道时填写。已添加的渠道可直接在「市场 → 已安装 → 微信增强」的插件页管理。"
           }
         },
         {
@@ -102,7 +106,34 @@
             "zh-CN": "首次扫码 · 桥接密钥"
           }
         }
-      ]
+      ],
+      "title": {
+        "en": "Weixin Plus",
+        "zh-CN": "微信增强"
+      },
+      "category": "bots",
+      "tags": [
+        "weixin",
+        "wechat",
+        "bot"
+      ],
+      "description": {
+        "en": "Connect Weixin to Kettu Bot channels through a local bridge on macOS or Linux. Optional image downloads from allowed hosts and local chart rendering.",
+        "zh-CN": "在 macOS 或 Linux 上通过本机桥接把微信连接到 Kettu Bot 渠道。可选从指定域名下载图片，并在本机生成图表图片。"
+      }
     }
-  }
+  },
+  "homepage": "https://github.com/tamakooooo/kettu-weixin",
+  "repository": "https://github.com/tamakooooo/kettu-weixin",
+  "author": {
+    "name": "tamakooooo",
+    "url": "https://github.com/tamakooooo"
+  },
+  "keywords": [
+    "kettu",
+    "weixin",
+    "wechat",
+    "bot",
+    "channel"
+  ]
 }

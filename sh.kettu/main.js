@@ -1,6 +1,6 @@
 /// <reference types="@kettuai/plugin-api" />
 const local = /^http:\/\/127\.0\.0\.1:87(?:8[7-9]|9[0-9])\/?$/,
-  channel = "weixin";
+  channel = "weixin-plus";
 /** @param {string} connection */
 async function client(connection) {
   const config = await kettu.call("bots.credentials", { channel, connection });
@@ -241,13 +241,15 @@ function language(locale) {
 const labels = new Map();
 kettu.on("view.data", async ({ params, locale }) => {
   const tr = language(locale);
-  const id = params?.connection ?? "";
   /** @type {import('@kettuai/plugin-api').PageBlock[]} */
   const blocks = [];
   const options = [...active.keys()].map((key) => ({
     value: key,
     label: labels.get(key) || key,
   }));
+  // Opening the plugin page shows the first running connection right away.
+  // Only an explicit "setup" choice (empty connection) uses the setup fields.
+  const id = params?.connection ?? options[0]?.value ?? "";
   if (options.length)
     blocks.push({
       type: "form",
@@ -267,7 +269,6 @@ kettu.on("view.data", async ({ params, locale }) => {
       ],
       submit: { id: "switch", label: tr("切换", "Switch") },
     });
-  if (options.length && params?.connection === undefined) return { blocks };
   const refresh = { id: "refresh", label: tr("刷新", "Refresh") };
   try {
     const c = await management(id);
