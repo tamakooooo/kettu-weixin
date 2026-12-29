@@ -1,0 +1,108 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "kettu-weixin",
+  "displayName": "微信 · Weixin",
+  "version": "0.2.1",
+  "description": "通过本机服务连接微信与 Kettu Bot。可选下载指定域名的图片、在本机生成图表。",
+  "extensions": {
+    "sh.kettu": {
+      "format": 1,
+      "api": 1,
+      "script": "./sh.kettu/main.js",
+      "permissions": ["bots.bridge", "network.custom"],
+      "botChannels": [
+        {
+          "id": "weixin",
+          "title": {
+            "en": "Weixin",
+            "zh-CN": "微信"
+          },
+          "shortLabel": "WX",
+          "capabilities": {
+            "direct": true,
+            "group": true,
+            "pairing": true,
+            "replyModes": ["summary", "full"],
+            "proactiveSend": true,
+            "outboundFiles": true
+          },
+          "connection": {
+            "ownerIdentity": "connection",
+            "noun": {
+              "en": "Weixin",
+              "zh-CN": "微信"
+            },
+            "help": {
+              "zh-CN": "在 Bot 所在主机运行 Linux 的 ./linux.sh start 或 Mac 的「启动微信.command」，扫码后填写本机服务显示的地址和密钥。",
+              "en": "Start the local bridge and scan the QR in the terminal or Weixin channels. Enter its local URL and key."
+            },
+            "fields": [
+              {
+                "key": "url",
+                "type": "url",
+                "required": true,
+                "title": {
+                  "en": "Local URL",
+                  "zh-CN": "本机地址"
+                }
+              },
+              {
+                "key": "key",
+                "type": "secret",
+                "required": true,
+                "title": {
+                  "en": "Bridge key",
+                  "zh-CN": "桥接密钥"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "views": [
+        {
+          "id": "manage",
+          "kind": "page",
+          "title": {
+            "en": "Weixin channels",
+            "zh-CN": "微信渠道"
+          }
+        }
+      ],
+      "slots": [
+        {
+          "slot": "sidebar.page",
+          "id": "weixin",
+          "title": {
+            "en": "Weixin channels",
+            "zh-CN": "微信渠道"
+          },
+          "view": "manage",
+          "icon": "list"
+        }
+      ],
+      "settings": [
+        {
+          "key": "bridgeUrl",
+          "type": "url",
+          "title": {
+            "en": "Setup · Local URL",
+            "zh-CN": "首次扫码 · 本机地址"
+          },
+          "description": {
+            "en": "Optional before pairing. Use the URL printed by the local service.",
+            "zh-CN": "在 Kettu 内首次扫码时填写。已有渠道可直接在侧栏管理。"
+          }
+        },
+        {
+          "key": "bridgeKey",
+          "type": "secret",
+          "title": {
+            "en": "Setup · Bridge key",
+            "zh-CN": "首次扫码 · 桥接密钥"
+          }
+        }
+      ]
+    }
+  }
+}

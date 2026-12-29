@@ -1,0 +1,13 @@
+{
+  "name": "kettu-weixin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "bridge/node_modules/.bin/tsc -p jsconfig.json",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@kettuai/plugin-api": "^1.0.0",
+    "typescript": "^6.0.0"
+  }
+}
