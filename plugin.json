@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "kettu-weixin",
-  "displayName": "微桥 · WeiBridge",
-  "version": "0.4.2",
+  "displayName": "微信 Bot",
+  "version": "0.4.3",
   "description": "在本机把微信接入 Kettu Bot 渠道。",
   "extensions": {
     "sh.kettu": {
@@ -18,8 +18,8 @@
         {
           "id": "weixin-plus",
           "title": {
-            "en": "WeiBridge",
-            "zh-CN": "微桥"
+            "en": "Weixin Bot",
+            "zh-CN": "微信 Bot"
           },
           "shortLabel": "WX+",
           "capabilities": {
@@ -36,12 +36,12 @@
           "connection": {
             "ownerIdentity": "connection",
             "noun": {
-              "en": "WeiBridge",
-              "zh-CN": "微桥"
+              "en": "Weixin Bot",
+              "zh-CN": "微信 Bot"
             },
             "help": {
-              "zh-CN": "在本机 Kettu 打开微桥插件页并直接扫码；插件会自动配置本机服务。随后在 Bot 的渠道添加「微桥」，本机地址保持默认、桥接密钥留空即可。",
-              "en": "Open the WeiBridge plugin page in Kettu and scan; the plugin configures its local bridge automatically. Then add WeiBridge in the Bot's Entries, keeping the default URL and leaving the key blank."
+              "zh-CN": "在本机 Kettu 打开微信 Bot 插件页并直接扫码；插件会自动配置本机服务。随后在 Bot 的渠道添加「微信 Bot」，本机地址保持默认、桥接密钥留空即可。",
+              "en": "Open the Weixin Bot plugin page in Kettu and scan; the plugin configures its local bridge automatically. Then add Weixin Bot in the Bot's Entries, keeping the default URL and leaving the key blank."
             },
             "fields": [
               {
@@ -64,8 +64,8 @@
             ]
           },
           "description": {
-            "en": "Chat with Kettu Bots in Weixin through the WeiBridge local bridge. Supports text, photos, common documents and video.",
-            "zh-CN": "通过微桥的本机桥接在微信里与 Kettu Bot 对话，支持文字、图片、常见文档和视频。"
+            "en": "Chat with Kettu Bots in Weixin through the Weixin Bot local bridge. Supports text, photos, common documents and video.",
+            "zh-CN": "通过微信 Bot 的本机桥接在微信里与 Kettu Bot 对话，支持文字、图片、常见文档和视频。"
           }
         }
       ],
@@ -74,8 +74,8 @@
           "id": "manage",
           "kind": "page",
           "title": {
-            "en": "WeiBridge",
-            "zh-CN": "微桥"
+            "en": "Weixin Bot",
+            "zh-CN": "微信 Bot"
           },
           "description": {
             "en": "Sign in to Weixin and manage bridge preferences.",
@@ -113,8 +113,8 @@
         }
       ],
       "title": {
-        "en": "WeiBridge",
-        "zh-CN": "微桥"
+        "en": "Weixin Bot",
+        "zh-CN": "微信 Bot"
       },
       "category": "bots",
       "tags": [

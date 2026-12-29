@@ -1,8 +1,8 @@
 {
   "name": "kettu-weixin",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
-  "description": "WeiBridge: a Kettu Bot channel plugin with a local macOS/Linux bridge",
+  "description": "Weixin Bot: a Kettu Bot channel plugin with a local macOS/Linux bridge",
   "type": "module",
   "scripts": {
     "check": "bridge/node_modules/.bin/tsc -p jsconfig.json",

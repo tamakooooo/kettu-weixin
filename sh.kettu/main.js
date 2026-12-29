@@ -614,10 +614,10 @@ kettu.on("view.data", async ({ params, locale }) => {
       blocks.push({
         type: "notice",
         tone: "info",
-        title: tr("最后一步：在 Bot 里添加微桥", "Last step: add WeiBridge to the Bot"),
+        title: tr("最后一步：在 Bot 里添加微信 Bot", "Last step: add Weixin Bot to the Bot"),
         text: tr(
-          "打开目标 Bot 的「渠道」→ 添加「微桥」，本机地址保持默认、桥接密钥留空并连接；之后在微信里按 Kettu 的提示发送 /pair 验证码。已添加则稍等或刷新，或重新开启该渠道；连接后这里显示「微信在线」。",
-          "Open the target Bot's Entries, add WeiBridge, keep the default URL and leave the key blank, then connect; in Weixin, send /pair with the code Kettu shows. If already added, wait or Refresh, or turn that channel off and on again; this page shows Online once connected.",
+          "打开目标 Bot 的「渠道」→ 添加「微信 Bot」，本机地址保持默认、桥接密钥留空并连接；之后在微信里按 Kettu 的提示发送 /pair 验证码。已添加则稍等或刷新，或重新开启该渠道；连接后这里显示「微信在线」。",
+          "Open the target Bot's Entries, add Weixin Bot, keep the default URL and leave the key blank, then connect; in Weixin, send /pair with the code Kettu shows. If already added, wait or Refresh, or turn that channel off and on again; this page shows Online once connected.",
         ),
       });
     if (s.phase === "scan" && s.image?.startsWith("data:image/png;base64,"))

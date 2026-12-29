@@ -161,15 +161,15 @@ test("插件清单使用统一品牌，不再向侧边栏添加重复入口", ()
     readFileSync(new URL("../plugin.json", import.meta.url), "utf8"),
   );
   const ext = manifest.extensions["sh.kettu"];
-  assert.equal(manifest.displayName, "微桥 · WeiBridge");
-  assert.deepEqual(ext.title, { en: "WeiBridge", "zh-CN": "微桥" });
+  assert.equal(manifest.displayName, "微信 Bot");
+  assert.deepEqual(ext.title, { en: "Weixin Bot", "zh-CN": "微信 Bot" });
   assert.equal(ext.botChannels[0].id, "weixin-plus");
-  assert.equal(ext.botChannels[0].title["zh-CN"], "微桥");
+  assert.equal(ext.botChannels[0].title["zh-CN"], "微信 Bot");
   assert.equal(ext.botChannels[0].shortLabel, "WX+");
   assert.equal(ext.slots, undefined);
   const view = ext.views.find((v) => v.id === "manage");
   assert.equal(view.page, true);
-  assert.equal(view.title["zh-CN"], "微桥");
+  assert.equal(view.title["zh-CN"], "微信 Bot");
   assert.ok(ext.permissions.includes("process.run"));
   assert.equal(
     ext.settings.find((item) => item.key === "bridgeKey").title["zh-CN"],
