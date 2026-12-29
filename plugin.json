@@ -3,7 +3,7 @@
   "name": "kettu-weixin",
   "displayName": "微信增强 · Weixin Plus",
   "version": "0.4.0",
-  "description": "在 macOS 或 Linux 上通过本机桥接把微信连接到 Kettu Bot 渠道。可选从指定域名下载图片，并在本机生成图表图片。",
+  "description": "在本机把微信接入 Kettu Bot 渠道。",
   "extensions": {
     "sh.kettu": {
       "format": 1,
@@ -122,10 +122,10 @@
         "wechat",
         "bot"
       ],
-      "description": {
-        "en": "Connect Weixin to Kettu Bot channels through a local bridge on macOS or Linux. Optional image downloads from allowed hosts and local chart rendering.",
-        "zh-CN": "在 macOS 或 Linux 上通过本机桥接把微信连接到 Kettu Bot 渠道。可选从指定域名下载图片，并在本机生成图表图片。"
-      }
+          "description": {
+            "en": "Connect Weixin to Kettu Bot channels through a local bridge.",
+            "zh-CN": "在本机把微信接入 Kettu Bot 渠道。"
+          }
     }
   },
   "homepage": "https://github.com/tamakooooo/kettu-weixin",
