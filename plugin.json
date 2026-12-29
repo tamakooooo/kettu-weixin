@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "kettu-weixin",
-  "displayName": "微信增强 · Weixin Plus",
-  "version": "0.4.0",
+  "displayName": "微信桥 · Weixin Bridge",
+  "version": "0.4.1",
   "description": "在本机把微信接入 Kettu Bot 渠道。",
   "extensions": {
     "sh.kettu": {
@@ -18,8 +18,8 @@
         {
           "id": "weixin-plus",
           "title": {
-            "en": "Weixin Plus",
-            "zh-CN": "微信增强"
+            "en": "Weixin Bridge",
+            "zh-CN": "微信桥"
           },
           "shortLabel": "WX+",
           "capabilities": {
@@ -37,11 +37,11 @@
             "ownerIdentity": "connection",
             "noun": {
               "en": "Weixin bridge",
-              "zh-CN": "微信增强"
+              "zh-CN": "微信桥"
             },
             "help": {
-              "zh-CN": "在本机 Kettu 打开微信增强插件页并直接扫码；插件会自动配置本机服务。随后在 Bot 的渠道添加「微信增强」，本机地址保持默认、桥接密钥留空即可。",
-              "en": "Open the Weixin Plus plugin page in Kettu and scan; the plugin configures its local bridge automatically. Then add Weixin Plus in the Bot's Entries, keeping the default URL and leaving the key blank."
+              "zh-CN": "在本机 Kettu 打开微信桥插件页并直接扫码；插件会自动配置本机服务。随后在 Bot 的渠道添加「微信桥」，本机地址保持默认、桥接密钥留空即可。",
+              "en": "Open the Weixin Bridge plugin page in Kettu and scan; the plugin configures its local bridge automatically. Then add Weixin Bridge in the Bot's Entries, keeping the default URL and leaving the key blank."
             },
             "fields": [
               {
@@ -64,8 +64,8 @@
             ]
           },
           "description": {
-            "en": "Chat with Kettu Bots in Weixin through the Weixin Plus local bridge. Supports text, photos, common documents and video.",
-            "zh-CN": "通过微信增强的本机桥接在微信里与 Kettu Bot 对话，支持文字、图片、常见文档和视频。"
+            "en": "Chat with Kettu Bots in Weixin through the Weixin Bridge local bridge. Supports text, photos, common documents and video.",
+            "zh-CN": "通过微信桥的本机桥接在微信里与 Kettu Bot 对话，支持文字、图片、常见文档和视频。"
           }
         }
       ],
@@ -74,8 +74,8 @@
           "id": "manage",
           "kind": "page",
           "title": {
-            "en": "Weixin Plus",
-            "zh-CN": "微信增强"
+            "en": "Weixin Bridge",
+            "zh-CN": "微信桥"
           },
           "description": {
             "en": "Sign in to Weixin and manage bridge preferences.",
@@ -113,8 +113,8 @@
         }
       ],
       "title": {
-        "en": "Weixin Plus",
-        "zh-CN": "微信增强"
+        "en": "Weixin Bridge",
+        "zh-CN": "微信桥"
       },
       "category": "bots",
       "tags": [
